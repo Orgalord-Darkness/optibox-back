@@ -14,6 +14,5 @@ public interface StockRepository extends JpaRepository<Stock, Long> {
     // tous les stocks pour un produit donné
     List<Stock> findByProductId(Long id);
 
-    @NativeQuery(value= "SELECT count(*), stock.date_creation, product.title FROM stock INNER JOIN product ON stock.id_product = product.id WHERE stock.status = 2")
-    Page<Stock> getAllStocksHs(); 
+
 }
