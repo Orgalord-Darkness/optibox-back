@@ -3,3 +3,5 @@
 /.env
 /pdfs
 /scripts
+spring-app/target/classes/
+spring-app/data/monthly-controls/
