@@ -12,8 +12,15 @@ import com.example.tdspring.repositories.CheckRepository;
 import com.example.tdspring.repositories.HistoryRepository;
 import com.example.tdspring.repositories.UserRepository;
 
+import com.example.tdspring.dto.LoginRequest;
+import com.example.tdspring.dto.LoginResponse;
+
 import lombok.RequiredArgsConstructor;
+
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.util.*;
 
@@ -112,5 +119,22 @@ public class UserService {
         productName = latestAction.getStock().getProduct().getTitle();
 
         return actionType + "|" + stockId + "|" + productName;
+    }
+
+    public LoginResponse login(String identifier) {
+        if (identifier == null ||identifier == "") {
+                throw new ResponseStatusException(
+                HttpStatus.BAD_REQUEST,
+                "L'identifiant est obligatoire."
+            );
+        }
+
+        User utilisateur = userRepository.findByToken(identifier).orElseThrow(() -> new ResponseStatusException(
+            HttpStatus.UNAUTHORIZED,
+            "Identifiant non reconnu."
+        ));
+
+        return new LoginResponse(utilisateur.getId(), utilisateur.getUsername(), utilisateur.getRole());
+        
     }
 }

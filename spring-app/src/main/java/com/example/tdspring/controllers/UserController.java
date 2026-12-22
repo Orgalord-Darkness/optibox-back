@@ -9,6 +9,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+import com.example.tdspring.dto.LoginRequest;
+import com.example.tdspring.dto.LoginResponse;
 
 import java.util.List;
 
@@ -76,5 +78,11 @@ public class UserController {
             log.error(e.getMessage());
             return new ResponseEntity<>(HttpStatus.NOT_FOUND);
         }
+    }
+
+    @PostMapping("/login")
+    public ResponseEntity<LoginResponse> login(@RequestBody LoginRequest request) {
+        LoginResponse response = userService.login(request.getIdentifier());
+        return ResponseEntity.ok(response);
     }
 }
