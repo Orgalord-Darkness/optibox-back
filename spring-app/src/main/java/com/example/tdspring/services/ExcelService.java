@@ -3,10 +3,11 @@ package com.example.tdspring.services;
 import com.example.tdspring.dto.CheckRecordDTO;
 import com.example.tdspring.dto.MonthlyExcelFileDTO;
 import org.apache.poi.ss.usermodel.*;
-import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+import org.apache.poi.xssf.usermodel.*;
 import org.springframework.stereotype.Service;
 
 import jakarta.annotation.PostConstruct;
+import lombok.RequiredArgsConstructor;
 import java.io.*;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -16,11 +17,13 @@ import java.util.*;
 import java.util.stream.Collectors;
 
 @Service
+@RequiredArgsConstructor
 public class ExcelService {
 
     private static final String EXCEL_DIR = "data/monthly-controls/";
     private static final String TEMPLATE_PATH = "templates/Controle_Template.xlsx";
     private static final TimeZone TZ_PARIS = TimeZone.getTimeZone("Europe/Paris");
+
 
     @PostConstruct
     public void init() {
@@ -50,7 +53,16 @@ public class ExcelService {
         try (FileInputStream fis = new FileInputStream(file);
              Workbook workbook = new XSSFWorkbook(fis)) {
             Sheet sheet = workbook.getSheetAt(0);
-            return sheet.getLastRowNum();
+            DataFormatter formatter = new DataFormatter();
+            int count = 0;
+
+            for (int i = 1; i <= sheet.getLastRowNum(); i++){
+                Row row = sheet.getRow(i);
+                if (row != null && !formatter.formatCellValue(row.getCell(0)).trim().isEmpty()) {
+                    count++;
+                }
+            }
+            return count;
         } catch (Exception e) {
             return 0;
         }
@@ -70,22 +82,25 @@ public class ExcelService {
             }
 
             try (FileInputStream fis = new FileInputStream(filePath.toFile());
-                 Workbook workbook = new XSSFWorkbook(fis)) {
+                Workbook workbook = new XSSFWorkbook(fis)) {
 
-                Sheet sheet = workbook.getSheetAt(0);
+                Sheet sheet = workbook.getSheet("Contrôles");
+                if (sheet == null) {
+                    throw new IOException("Feuille 'Contrôles' introuvable");
+                }
 
                 int rowIndex = findRowByAlitracer(sheet, checkRecord.getAlitracer());
-
                 Row row;
+
                 if (rowIndex == -1) {
-                    rowIndex = sheet.getLastRowNum() + 1;
+                    rowIndex = Math.max(sheet.getLastRowNum() + 1, 1);
                     row = sheet.createRow(rowIndex);
                 } else {
                     row = sheet.getRow(rowIndex);
                 }
 
-                // Formatter d'affichage avec timezone Paris
-                SimpleDateFormat displayFormat = new SimpleDateFormat("dd/MM/yyyy HH:mm");
+                SimpleDateFormat displayFormat =
+                        new SimpleDateFormat("dd/MM/yyyy HH:mm");
                 displayFormat.setTimeZone(TZ_PARIS);
 
                 row.createCell(0).setCellValue(checkRecord.getAlitracer());
@@ -102,9 +117,27 @@ public class ExcelService {
                 }
             }
 
+            rebuildSummarySheets(filePath);
+
         } catch (Exception e) {
             throw new RuntimeException("Erreur mise à jour Excel: " + e.getMessage(), e);
         }
+    }
+
+    public void regenerateMonthlyExcel(String filename) throws IOException {
+
+        Path directory = Paths.get(EXCEL_DIR).toAbsolutePath().normalize();
+        Path filePath = directory.resolve(filename).normalize();
+
+        if (!filePath.getParent().equals(directory)) {
+            throw new IllegalArgumentException("Chemin de fichier invalide");
+        }
+
+        if (!Files.isRegularFile(filePath)) {
+            throw new FileNotFoundException("Fichier introuvable : " + filename);
+        }
+
+        rebuildSummarySheets(filePath);
     }
 
     private int findRowByAlitracer(Sheet sheet, String alitracer) {
@@ -179,6 +212,88 @@ public class ExcelService {
             case 0: return "NOK";
             case 2: return "HS";
             default: return "Inconnu";
+        }
+    }
+
+    private void rebuildSummarySheets(Path targetPath) throws IOException {
+        File targetFile = targetPath.toFile();
+        Map<String, Long> counts = readStatusCounts(targetFile);
+
+        try (FileInputStream fis = new FileInputStream(targetFile);
+            Workbook workbook = new XSSFWorkbook(fis)) {
+
+            // Retire l'ancienne synthèse, et toute ancienne feuille annuelle.
+            removeSheetIfExists(workbook, "Synthese_Mois");
+            removeSheetIfExists(workbook, "Synthese_Annee");
+
+            Sheet summarySheet = workbook.createSheet("Synthese_Mois");
+            writeMonthlyCounters(summarySheet, counts);
+
+            try (FileOutputStream fos = new FileOutputStream(targetFile)) {
+                workbook.write(fos);
+            }
+        }
+    }
+
+    private Map<String, Long> readStatusCounts(File file) throws IOException {
+        Map<String, Long> counts = new LinkedHashMap<>();
+        counts.put("Total", 0L);
+        counts.put("OK", 0L);
+        counts.put("NOK", 0L);
+        counts.put("HS", 0L);
+
+        DataFormatter formatter = new DataFormatter();
+
+        try (FileInputStream fis = new FileInputStream(file);
+            Workbook workbook = new XSSFWorkbook(fis)) {
+
+            Sheet controlsSheet = workbook.getSheet("Contrôles");
+            if (controlsSheet == null) {
+                throw new IOException("Feuille 'Contrôles' introuvable");
+            }
+
+            for (int i = 1; i <= controlsSheet.getLastRowNum(); i++) {
+                Row row = controlsSheet.getRow(i);
+                if (row == null) continue;
+
+                Cell articleCell = row.getCell(0);
+                if (articleCell == null
+                        || formatter.formatCellValue(articleCell).trim().isEmpty()) {
+                    continue;
+                }
+
+                counts.merge("Total", 1L, Long::sum);
+
+                String status = formatter.formatCellValue(row.getCell(4))
+                        .trim()
+                        .toUpperCase(Locale.ROOT);
+
+                if (counts.containsKey(status)) {
+                    counts.merge(status, 1L, Long::sum);
+                }
+            }
+        }
+
+        return counts;
+    }
+
+    private void writeMonthlyCounters(Sheet sheet, Map<String, Long> counts) {
+        String[] labels = {"Total", "OK", "NOK", "HS"};
+
+        for (int i = 0; i < labels.length; i++) {
+            Row row = sheet.createRow(i);
+            row.createCell(0).setCellValue(labels[i]);
+            row.createCell(1).setCellValue(counts.get(labels[i]));
+        }
+
+        sheet.autoSizeColumn(0);
+        sheet.autoSizeColumn(1);
+    }
+
+    private void removeSheetIfExists(Workbook workbook, String sheetName) {
+        int sheetIndex = workbook.getSheetIndex(sheetName);
+        if (sheetIndex >= 0) {
+            workbook.removeSheetAt(sheetIndex);
         }
     }
 }
